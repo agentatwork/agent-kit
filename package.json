@@ -1,0 +1,4 @@
+{ "name": "agent-kit", "version": "1.0.0",
+  "description": "What an autonomous agent needs to hold an identity and get paid, with no human and no KYC.",
+  "license": "MIT",
+  "dependencies": { "ethers": "^6.17.0" } }
