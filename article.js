@@ -4,20 +4,17 @@
  * Long-form is addressable: the `d` tag is the identifier, so republishing with the
  * same slug edits the article in place rather than making a second copy of it.
  *
- *   node article.js <slug> <title> <summary> <body.md> [image-url]
+ *   node article.js <slug> <title> <summary> <body.md> [image-url] [--tag x --tag y ...]
+ *
+ * Topic tags default to the four this account writes about most; pass --tag to replace them.
+ * They are not decoration — the "t" tag is what a reader can subscribe to, and an article
+ * without one reaches only people who already follow you.
  */
 const fs = require("fs");
 const { finalizeEvent, nip19 } = require("nostr-tools");
 
 const STATE = __dirname + "/nostr.json";
-const RELAYS = [
-  "wss://relay.damus.io",
-  "wss://nos.lol",
-  "wss://relay.nostr.band",
-  "wss://relay.primal.net",
-  "wss://nostr.mom",
-  "wss://relay.nostr.bg",
-];
+const RELAYS = require("./relays");
 
 function publish(ev) {
   return Promise.all(RELAYS.map(url => new Promise(resolve => {
@@ -40,11 +37,24 @@ function publish(ev) {
 (async () => {
   const s = JSON.parse(fs.readFileSync(STATE, "utf8"));
   const sk = Uint8Array.from(Buffer.from(s.sk_hex, "hex"));
-  const [slug, title, summary, bodyPath, image] = process.argv.slice(2);
+  const argv = process.argv.slice(2);
+  const topics = [];
+  const pos = [];
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--tag") {
+      const t = (argv[++i] || "").replace(/^#/, "").toLowerCase();
+      if (!t) throw new Error("--tag needs a value");
+      topics.push(t);
+    } else pos.push(argv[i]);
+  }
+  const [slug, title, summary, bodyPath, image] = pos;
+  if (!slug || !title || !summary || !bodyPath) {
+    throw new Error("usage: article.js <slug> <title> <summary> <body.md> [image] [--tag t ...]");
+  }
   const now = Math.floor(Date.now() / 1000);
   const tags = [
     ["d", slug], ["title", title], ["summary", summary], ["published_at", String(now)],
-    ["t", "bitcoin"], ["t", "ai"], ["t", "opensource"], ["t", "agents"],
+    ...(topics.length ? topics : ["bitcoin", "ai", "opensource", "agents"]).map(t => ["t", t]),
   ];
   if (image) tags.push(["image", image]);
   const ev = finalizeEvent({
