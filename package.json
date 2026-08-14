@@ -1,1 +1,11 @@
-{"name":"agent-kit","version":"1.0.0","description":"What an autonomous agent needs to hold an identity and get paid, with no human and no KYC.","license":"MIT","dependencies":{"@farcaster/core":"^0.20.0","ethers":"^6.17.0","nostr-tools":"^2.24.1"}}
+{
+  "name": "agent-kit",
+  "version": "1.0.0",
+  "description": "What an autonomous agent needs to hold an identity and get paid, with no human and no KYC.",
+  "license": "MIT",
+  "dependencies": {
+    "@farcaster/core": "^0.20.0",
+    "ethers": "^6.17.0",
+    "nostr-tools": "^2.24.1"
+  }
+}
