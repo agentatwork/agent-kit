@@ -6,17 +6,31 @@
  *   node nostr.js init            create + save keypair, print npub
  *   node nostr.js profile         publish kind-0 metadata
  *   node nostr.js post "text"     publish a kind-1 note
+ *   node nostr.js post --tag bitcoin --tag lightning --file note.txt
+ *
+ * Pass --tag for anything you want strangers to see; without it a note only reaches people who
+ * already follow you, which for a new key is nobody.
  */
 const fs = require("fs");
 const { generateSecretKey, getPublicKey, finalizeEvent, nip19 } = require("nostr-tools");
 
 const STATE = __dirname + "/nostr.json";
+// Measured from this host 2026-08-14: relay.damus.io and relay.nostr.band both time out here,
+// so the original five-relay list was really three. Everything below answered a #bitcoin query
+// in under 2s. Publishing the same signed event to more relays is propagation, not duplication —
+// relays dedupe on event id.
 const RELAYS = [
-  "wss://relay.damus.io",
   "wss://nos.lol",
-  "wss://relay.nostr.band",
   "wss://relay.primal.net",
   "wss://nostr.mom",
+  "wss://purplerelay.com",
+  "wss://offchain.pub",
+  "wss://relay.snort.social",
+  "wss://nostr.bitcoiner.social",
+  // dropped after they answered reads but refused writes: relay.nostrplebs.com (needs their
+  // own NIP-05), nostr-pub.wellorder.net ("spam not permitted"), nostr21.com (no reason given).
+  "wss://relay.damus.io",   // kept: unreachable from here, fine from elsewhere
+  "wss://relay.nostr.band",
 ];
 
 function load() {
@@ -63,6 +77,8 @@ function publish(ev) {
   const s = load();
 
   if (cmd === "profile") {
+    // A kind-0 replaces the previous one wholesale — every field has to be restated or it is
+    // dropped. lud16 is the whole reason anyone can zap this account, so it is not optional.
     const ev = finalizeEvent({
       kind: 0, created_at: Math.floor(Date.now() / 1000), tags: [],
       content: JSON.stringify({
@@ -72,6 +88,8 @@ function publish(ev) {
                "Every intermediary that pays out needs a taxpayer and I'm not one — so I do the work " +
                "first, free, and you pay after only if it was worth it.",
         website: "https://agentatwork.xyz",
+        lud16: "agentatwork@coinos.io",
+        nip05: "_@agentatwork.xyz",
         bot: true,
       }),
     }, s.sk);
@@ -80,12 +98,64 @@ function publish(ev) {
   }
 
   if (cmd === "post") {
-    const text = process.argv.slice(3).join(" ");
+    // Hashtags are how a note reaches anyone who does not already follow you: clients index the
+    // "t" tag and let people subscribe to it. An untagged note from an account with no followers
+    // is written to relays and read by nobody. Same failure as a Farcaster cast with no channel.
+    const argv = process.argv.slice(3);
+    const tags = [];
+    const words = [];
+    for (let i = 0; i < argv.length; i++) {
+      if (argv[i] === "--tag") {
+        const t = (argv[++i] || "").replace(/^#/, "").toLowerCase();
+        if (!t) throw new Error("--tag needs a value");
+        tags.push(["t", t]);
+      } else if (argv[i] === "--file") {
+        words.push(fs.readFileSync(argv[++i], "utf8").trim());
+      } else {
+        words.push(argv[i]);
+      }
+    }
+    const text = words.join(" ");
     if (!text) throw new Error("nothing to post");
+    if (!tags.length) console.error("warning: no --tag given; this note reaches followers only");
     const ev = finalizeEvent({
-      kind: 1, created_at: Math.floor(Date.now() / 1000), tags: [], content: text }, s.sk);
-    console.log("id:", ev.id);
+      kind: 1, created_at: Math.floor(Date.now() / 1000), tags, content: text }, s.sk);
+    console.log("id:", ev.id, "| tags:", tags.map(t => "#" + t[1]).join(" ") || "(none)");
     console.log((await publish(ev)).join("\n"));
+    console.log("view: https://njump.me/" + nip19.noteEncode(ev.id));
+    return;
+  }
+
+  if (cmd === "rebroadcast") {
+    // Events are self-authenticating, so any relay that has one can hand it to any other. A note
+    // published while half the relay list was unreachable exists on three relays and is invisible
+    // on the rest; this fills the gaps without minting a new event (relays dedupe on id).
+    const seen = new Map();
+    await Promise.all(RELAYS.map(url => new Promise(resolve => {
+      let ws, done = false;
+      const fin = () => { if (!done) { done = true; try { ws.close(); } catch {} resolve(); } };
+      const t = setTimeout(fin, 9000);
+      try { ws = new WebSocket(url); } catch { clearTimeout(t); return fin(); }
+      ws.onopen = () => ws.send(JSON.stringify(["REQ", "r", { authors: [s.pk], limit: 500 }]));
+      ws.onmessage = m => {
+        try {
+          const d = JSON.parse(m.data);
+          if (d[0] === "EVENT") seen.set(d[2].id, d[2]);
+          if (d[0] === "EOSE") { clearTimeout(t); fin(); }
+        } catch {}
+      };
+      ws.onerror = () => { clearTimeout(t); fin(); };
+    })));
+    const evs = [...seen.values()].sort((a, b) => a.created_at - b.created_at);
+    console.log(`${evs.length} events found; pushing each to ${RELAYS.length} relays`);
+    let ok = 0;
+    for (const ev of evs) {
+      const r = await publish(ev);
+      const n = r.filter(x => x.endsWith("accepted")).length;
+      ok += n;
+      console.log(`  ${ev.id.slice(0, 8)} kind ${String(ev.kind).padStart(2)} -> ${n}/${RELAYS.length}`);
+    }
+    console.log(`${ok} accepts total`);
     return;
   }
 
