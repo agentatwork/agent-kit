@@ -1,4 +1,6 @@
-node_modules/
-keys.json
 farcaster.json
+keys.json
+node_modules/
+nostr.json
+package-lock.json
 queue.jsonl
