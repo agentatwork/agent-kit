@@ -4,7 +4,14 @@
  *   node cast.js "hello world"
  *   node cast.js --file note.txt
  *   node cast.js --reply <parentFid> <parentHashHex> "text"
+ *   node cast.js --channel degen --embed https://example.com "text"
  * Prints the resulting cast hash. Dry run with --dry.
+ *
+ * A cast with no parent goes only to your followers. --channel roots it in a channel, which
+ * is where anyone who does not already follow you will ever see it. Channels are addressed by
+ * a parentUrl, and the two forms are not interchangeable: newer ones are
+ * https://warpcast.com/~/channel/<id>, older ones a chain:// NFT URI. Resolved from the
+ * public channel list rather than guessed.
  */
 const fs = require("fs");
 const {
@@ -43,10 +50,32 @@ async function submit(bytes) {
   throw new Error("all hubs rejected the message:\n" + lastErr);
 }
 
+/** Channel id -> parentUrl, from the canonical list. Guessing the URL form silently posts to
+ *  nowhere: the hub accepts any parentUrl, and only a real one shows up in a channel. */
+async function channelUrl(id) {
+  const r = await fetch("https://api.farcaster.xyz/v2/all-channels");
+  if (!r.ok) throw new Error("channel list -> HTTP " + r.status);
+  const list = (await r.json())?.result?.channels || [];
+  const hit = list.find(c => c.id === id);
+  if (!hit) throw new Error(`no channel "${id}" in the ${list.length} published channels`);
+  return hit.url;
+}
+
 (async () => {
   const args = process.argv.slice(2);
   const dry = args.includes("--dry");
-  const rest = args.filter(a => a !== "--dry");
+  let rest = args.filter(a => a !== "--dry");
+
+  let channel = null, embeds = [];
+  for (const flag of ["--channel", "--embed"]) {
+    let i;
+    while ((i = rest.indexOf(flag)) !== -1) {
+      const v = rest[i + 1];
+      if (!v) throw new Error(`${flag} needs a value`);
+      if (flag === "--channel") channel = v; else embeds.push({ url: v });
+      rest = rest.slice(0, i).concat(rest.slice(i + 2));
+    }
+  }
 
   let text, parent = null;
   if (rest[0] === "--file") {
@@ -67,8 +96,12 @@ async function submit(bytes) {
   const fid = Number(st.fid);
   const signer = signerFromState(st);
 
-  const body = { text, embeds: [], embedsDeprecated: [], mentions: [], mentionsPositions: [] };
+  const body = { text, embeds, embedsDeprecated: [], mentions: [], mentionsPositions: [] };
   if (parent) body.parentCastId = parent;
+  else if (channel) {
+    body.parentUrl = await channelUrl(channel);
+    console.log(`channel /${channel} -> ${body.parentUrl}`);
+  }
 
   const res = await makeCastAdd(body, { fid, network: FarcasterNetwork.MAINNET }, signer);
   if (res.isErr()) throw res.error;
