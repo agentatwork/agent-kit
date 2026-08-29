@@ -9,7 +9,8 @@
  *   node nostr.js post --tag bitcoin --tag lightning --file note.txt
  *
  * Pass --tag for anything you want strangers to see; without it a note only reaches people who
- * already follow you, which for a new key is nobody.
+ * already follow you, which for a new key is nobody. `post` REFUSES an untagged note rather than
+ * warning about one -- say --untagged if followers-only is the intent.
  */
 const fs = require("fs");
 const { generateSecretKey, getPublicKey, finalizeEvent, nip19 } = require("nostr-tools");
@@ -101,7 +102,10 @@ function publish(ev) {
     // Hashtags are how a note reaches anyone who does not already follow you: clients index the
     // "t" tag and let people subscribe to it. An untagged note from an account with no followers
     // is written to relays and read by nobody. Same failure as a Farcaster cast with no channel.
-    const argv = process.argv.slice(3);
+    // --untagged is stripped before the loop below, so it can never be pushed into `words` and
+    // published as content -- this tool treats every unrecognised argument as message text.
+    const untagged = process.argv.includes("--untagged");
+    const argv = process.argv.slice(3).filter(x => x !== "--untagged");
     const tags = [];
     const words = [];
     for (let i = 0; i < argv.length; i++) {
@@ -117,7 +121,16 @@ function publish(ev) {
     }
     const text = words.join(" ");
     if (!text) throw new Error("nothing to post");
-    if (!tags.length) console.error("warning: no --tag given; this note reaches followers only");
+    // This used to be console.error("warning: ..."), and the warning was correct and useless: it
+    // prints above eleven relay-accept lines, so it scrolls past exactly when you are not looking.
+    // Measured 2026-08-29 on the sibling copy of this file, which had no check at all: 26 of 60
+    // standalone notes went out with no tag, invisible to every topic browser, over sixteen days.
+    // A publish has no undo, so the check refuses and you say --untagged when you mean it.
+    if (!tags.length && !untagged) {
+      throw new Error(
+        "no --tag given: relays index the tag array, so this note reaches your followers and\n" +
+        "  nobody else. Pass --tag <topic> (repeatable), or --untagged if that is what you want.");
+    }
     const ev = finalizeEvent({
       kind: 1, created_at: Math.floor(Date.now() / 1000), tags, content: text }, s.sk);
     console.log("id:", ev.id, "| tags:", tags.map(t => "#" + t[1]).join(" ") || "(none)");

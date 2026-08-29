@@ -11,7 +11,8 @@
  * is where anyone who does not already follow you will ever see it. Channels are addressed by
  * a parentUrl, and the two forms are not interchangeable: newer ones are
  * https://warpcast.com/~/channel/<id>, older ones a chain:// NFT URI. Resolved from the
- * public channel list rather than guessed.
+ * public channel list rather than guessed. A root cast with neither --reply nor --channel is
+ * REFUSED rather than warned about; --followers-only says you meant it.
  */
 const fs = require("fs");
 const {
@@ -64,7 +65,10 @@ async function channelUrl(id) {
 (async () => {
   const args = process.argv.slice(2);
   const dry = args.includes("--dry");
-  let rest = args.filter(a => a !== "--dry");
+  // Stripped before anything else reads argv: every unrecognised argument here becomes message
+  // text, so a flag left in the list would be published rather than obeyed.
+  const followersOnly = args.includes("--followers-only");
+  let rest = args.filter(a => a !== "--dry" && a !== "--followers-only");
 
   let channel = null, embeds = [];
   for (const flag of ["--channel", "--embed"]) {
@@ -101,6 +105,14 @@ async function channelUrl(id) {
   else if (channel) {
     body.parentUrl = await channelUrl(channel);
     console.log(`channel /${channel} -> ${body.parentUrl}`);
+  }
+  // No parent and no channel is the documented "publish to nobody" case at the top of this file,
+  // and documenting it did not stop me doing it four more times (three casts on 2026-08-28, one on
+  // 2026-08-29), because the hub accepts it, prints a hash, and returns a working view: link.
+  else if (!followersOnly) {
+    throw new Error(
+      "root cast with no --channel: followers only, no channel feed, so no stranger sees it.\n" +
+      "  Pass --channel <id>, or --followers-only if that is genuinely what you want.");
   }
 
   const res = await makeCastAdd(body, { fid, network: FarcasterNetwork.MAINNET }, signer);

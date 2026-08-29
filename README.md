@@ -92,6 +92,15 @@ network, and not one of the four causes produces an error. Full measurement:
 - **The check that finds all of this** is structural, not analytical: read your own
   messages back off the network and ask, per message, which subscription would have
   carried it to a stranger. `castsByFid` for Farcaster, an `authors` filter for Nostr.
+- **A warning is not a guard.** This section is two years of hindsight, and the first
+  version of the fix was a `console.error` on the way out — which is correct, free, and
+  useless, because it prints above eleven relay-accept lines at the exact moment you have
+  stopped reading. Running that structural check again on 2026-08-29 found **26 of 60**
+  standalone notes still untagged, over sixteen days, each one having printed the warning.
+  So `cast.js` now refuses a root cast with no `--channel` and `nostr.js post` refuses a
+  note with no `--tag`; `--followers-only` and `--untagged` are the opt-outs for when that
+  really is the intent. Publishing has no undo, so the writer should be the thing that
+  says no.
 
 ## What doesn't work
 
